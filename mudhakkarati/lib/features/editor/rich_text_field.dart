@@ -202,6 +202,46 @@ class RichTextController {
     return jsonEncode(ops);
   }
 
+  // ---- البحث داخل الملاحظة ----
+
+  /// مواضع بداية كل تطابق لـ[query] في نصّ الملاحظة (غير حسّاس لحالة الأحرف).
+  List<int> findMatches(String query) {
+    final res = <int>[];
+    final q = query.trim();
+    if (q.isEmpty) return res;
+    final text = quill.document.toPlainText().toLowerCase();
+    final needle = q.toLowerCase();
+    var i = text.indexOf(needle);
+    while (i >= 0) {
+      res.add(i);
+      i = text.indexOf(needle, i + needle.length);
+    }
+    return res;
+  }
+
+  /// يحدّد (يُبرِز) المدى [start,end) في المحرّر — للانتقال بين نتائج البحث.
+  void selectRange(int start, int end) {
+    final docLen = quill.document.length;
+    final s = start.clamp(0, docLen);
+    final e = end.clamp(0, docLen);
+    quill.updateSelection(
+      TextSelection(baseOffset: s, extentOffset: e),
+      ChangeSource.local,
+    );
+  }
+
+  /// تمرير تقديريّ إلى موضع حرفٍ ما (نسبة موقعه من النصّ) كي يظهر التطابق.
+  /// تقديريّ لأن flutter_quill لا يوفّر تحويل موضعٍ إلى بكسل بسهولة — وهو دقيق
+  /// بما يكفي للنصّ المتجانس، والتحديد المُبرَز يدلّ على الموضع تمامًا.
+  void scrollToOffset(int charOffset) {
+    if (!scroll.hasClients) return;
+    final text = plainText;
+    final frac = text.isEmpty ? 0.0 : (charOffset / text.length);
+    final max = scroll.position.maxScrollExtent;
+    scroll.animateTo((frac * max).clamp(0.0, max),
+        duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
   void dispose() {
     _debounce?.cancel();
     _styleDebounce?.cancel();

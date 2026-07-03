@@ -37,12 +37,17 @@ class NoteEditorScreen extends StatefulWidget {
   /// عند فتح «قائمة مهام» جديدة: هل يبدأ السطر الأول كمهمة (بمربع) أم نصًّا عاديًّا.
   final bool startAsTask;
 
+  /// عند الفتح من نتائج البحث في الرئيسية: يُفتح شريط البحث داخل الملاحظة تلقائيًّا
+  /// وينتقل لأوّل تطابق ويُظلّله (لملاحظات النصّ).
+  final String? initialSearch;
+
   const NoteEditorScreen({
     super.key,
     this.noteId,
     this.initialType = NoteType.text,
     this.initialCategoryId,
     this.startAsTask = true,
+    this.initialSearch,
   });
 
   @override
@@ -72,6 +77,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   // ملاحظة أُفرِغت بعد محتوى (⇒ للسلّة، قابلة للاسترجاع) وأخرى لم تحوِ شيئًا قطّ
   // (⇒ حذف نهائيّ، مثل ملاحظة أُنشئت مؤقّتًا لفتح قائمة).
   bool _hadRealContent = false;
+
+  // ---- البحث داخل الملاحظة (لنوع النصّ) ----
+  bool _searchOpen = false;
+  final _searchCtrl = TextEditingController();
+  final _searchFocus = FocusNode();
+  List<int> _matches = const []; // مواضع بداية كل تطابق
+  int _matchIdx = 0;
 
   @override
   void initState() {
@@ -140,6 +152,133 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       _secured = true;
       SecureScreen.enable();
     }
+
+    // فُتحت من نتائج البحث ⇒ افتح شريط البحث داخل الملاحظة وانتقل لأوّل تطابق.
+    final q = widget.initialSearch;
+    if (q != null && q.trim().isNotEmpty && _note.type == NoteType.text) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openSearch(q);
+      });
+    }
+  }
+
+  // ---- البحث داخل الملاحظة ----
+
+  void _openSearch([String? initial]) {
+    if (_richCtrl == null) return;
+    if (initial != null && initial.trim().isNotEmpty) {
+      _searchCtrl.text = initial.trim();
+    }
+    setState(() => _searchOpen = true);
+    _recomputeMatches(jumpFirst: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
+  void _closeSearch() {
+    _searchFocus.unfocus();
+    setState(() {
+      _searchOpen = false;
+      _matches = const [];
+      _matchIdx = 0;
+    });
+  }
+
+  void _recomputeMatches({bool jumpFirst = false}) {
+    final matches = _richCtrl?.findMatches(_searchCtrl.text) ?? const <int>[];
+    setState(() {
+      _matches = matches;
+      _matchIdx = matches.isEmpty
+          ? 0
+          : (jumpFirst ? 0 : _matchIdx.clamp(0, matches.length - 1));
+    });
+    if (matches.isNotEmpty) _gotoMatch(_matchIdx);
+  }
+
+  void _gotoMatch(int i) {
+    if (_richCtrl == null || _matches.isEmpty) return;
+    final idx = i.clamp(0, _matches.length - 1);
+    final start = _matches[idx];
+    final end = start + _searchCtrl.text.length;
+    setState(() => _matchIdx = idx);
+    _richCtrl!.selectRange(start, end);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _richCtrl?.scrollToOffset(start);
+    });
+  }
+
+  void _nextMatch() {
+    if (_matches.isEmpty) return;
+    _gotoMatch((_matchIdx + 1) % _matches.length);
+  }
+
+  void _prevMatch() {
+    if (_matches.isEmpty) return;
+    _gotoMatch((_matchIdx - 1 + _matches.length) % _matches.length);
+  }
+
+  /// شريط البحث داخل الملاحظة: حقل بحث + عدّاد «الحالي/الإجمالي» + سهما تنقّل.
+  Widget _searchBar() {
+    final scheme = Theme.of(context).colorScheme;
+    final total = _matches.length;
+    final current = total == 0 ? 0 : _matchIdx + 1;
+    final noHits = _searchCtrl.text.trim().isNotEmpty && total == 0;
+    return Material(
+      color: scheme.surface,
+      elevation: 3,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _searchCtrl,
+                focusNode: _searchFocus,
+                textInputAction: TextInputAction.search,
+                onChanged: (_) => _recomputeMatches(jumpFirst: true),
+                onSubmitted: (_) => _nextMatch(),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'بحث في الملاحظة',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none),
+                  filled: true,
+                  fillColor: scheme.surfaceContainerHighest.withOpacity(0.5),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text('$current/$total',
+                style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: noHits ? scheme.error : scheme.onSurfaceVariant)),
+            IconButton(
+              tooltip: 'السابق',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.keyboard_arrow_up),
+              onPressed: total == 0 ? null : _prevMatch,
+            ),
+            IconButton(
+              tooltip: 'التالي',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.keyboard_arrow_down),
+              onPressed: total == 0 ? null : _nextMatch,
+            ),
+            IconButton(
+              tooltip: 'إغلاق',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.close),
+              onPressed: _closeSearch,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _rebuildItemCtrls() {
@@ -323,6 +462,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _richCtrl?.dispose();
     _titleCtrl.dispose();
     _contentCtrl.dispose();
+    _searchCtrl.dispose();
+    _searchFocus.dispose();
     for (final c in _itemCtrls) {
       c.dispose();
     }
@@ -531,6 +672,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 if (mounted) {
                   await showNoteActions(context, _note,
                       onDetails: () => _showDetails(s),
+                      onSearchInNote: _note.type == NoteType.text
+                          ? () => _openSearch()
+                          : null,
                       onStats: (_note.type == NoteType.text ||
                               _note.type == NoteType.checklist)
                           ? () => _showStats(s)
@@ -558,6 +702,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             style: TextStyle(color: _fgColor),
             child: Column(
             children: [
+              if (_searchOpen && _note.type == NoteType.text) _searchBar(),
               Expanded(
                 child: _note.type == NoteType.text
                     ? _textLayout(s, onBg, settings)

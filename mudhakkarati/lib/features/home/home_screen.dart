@@ -210,9 +210,15 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!ok) return;
     }
     if (!mounted) return;
+    // فُتحت من نتائج البحث ⇒ مرّر مصطلح البحث ليُفتح البحث داخل الملاحظة ويقفز
+    // لأوّل تطابق (لملاحظات النصّ).
+    final query = context.read<NotesProvider>().search.trim();
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => NoteEditorScreen(noteId: note.id)),
+      MaterialPageRoute(
+          builder: (_) => NoteEditorScreen(
+              noteId: note.id,
+              initialSearch: query.isEmpty ? null : query)),
     );
   }
 
