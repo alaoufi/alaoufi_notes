@@ -7,6 +7,7 @@ import 'package:flutter_quill/flutter_quill.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_strings.dart';
+import '../../core/text/arabic_search.dart';
 import '../../core/text/line_direction.dart';
 import '../settings/settings_provider.dart';
 import 'voice_dictation.dart';
@@ -204,19 +205,12 @@ class RichTextController {
 
   // ---- البحث داخل الملاحظة ----
 
-  /// مواضع بداية كل تطابق لـ[query] في نصّ الملاحظة (غير حسّاس لحالة الأحرف).
-  List<int> findMatches(String query) {
-    final res = <int>[];
+  /// مدَيات تطابق [query] في نصّ الملاحظة — بحثٌ عربيّ ذكيّ (يتجاهل الهمزات
+  /// والتشكيل و«ال» التعريف). كلّ عنصر `(start, end)` موضعٌ في نصّ المستند.
+  List<(int, int)> findMatches(String query) {
     final q = query.trim();
-    if (q.isEmpty) return res;
-    final text = quill.document.toPlainText().toLowerCase();
-    final needle = q.toLowerCase();
-    var i = text.indexOf(needle);
-    while (i >= 0) {
-      res.add(i);
-      i = text.indexOf(needle, i + needle.length);
-    }
-    return res;
+    if (q.isEmpty) return const [];
+    return smartSearchRanges(quill.document.toPlainText(), q);
   }
 
   /// يحدّد (يُبرِز) المدى [start,end) في المحرّر — للانتقال بين نتائج البحث.
@@ -230,13 +224,23 @@ class RichTextController {
     );
   }
 
-  /// تمرير تقديريّ إلى موضع حرفٍ ما (نسبة موقعه من النصّ) كي يظهر التطابق.
-  /// تقديريّ لأن flutter_quill لا يوفّر تحويل موضعٍ إلى بكسل بسهولة — وهو دقيق
-  /// بما يكفي للنصّ المتجانس، والتحديد المُبرَز يدلّ على الموضع تمامًا.
+  /// تمرير تقديريّ إلى موضع حرفٍ ما كي يظهر التطابق — بحساب **رقم السطر** (أدقّ
+  /// عموديًّا من نسبة الأحرف). تقديريّ لأن flutter_quill لا يوفّر تحويل الموضع إلى
+  /// بكسل بسهولة، والتحديد المُبرَز يدلّ على الموضع بدقّة على أيّة حال.
   void scrollToOffset(int charOffset) {
     if (!scroll.hasClients) return;
     final text = plainText;
-    final frac = text.isEmpty ? 0.0 : (charOffset / text.length);
+    if (text.isEmpty) return;
+    final o = charOffset.clamp(0, text.length);
+    var before = 0;
+    var total = 0;
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) == 0x0A) {
+        total++;
+        if (i < o) before++;
+      }
+    }
+    final frac = total == 0 ? (o / text.length) : (before / total);
     final max = scroll.position.maxScrollExtent;
     scroll.animateTo((frac * max).clamp(0.0, max),
         duration: const Duration(milliseconds: 250), curve: Curves.easeOut);

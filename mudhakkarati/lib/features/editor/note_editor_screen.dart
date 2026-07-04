@@ -82,7 +82,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   bool _searchOpen = false;
   final _searchCtrl = TextEditingController();
   final _searchFocus = FocusNode();
-  List<int> _matches = const []; // مواضع بداية كل تطابق
+  List<(int, int)> _matches = const []; // مدَيات (start,end) لكلّ تطابق
   int _matchIdx = 0;
 
   @override
@@ -186,7 +186,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   void _recomputeMatches({bool jumpFirst = false}) {
-    final matches = _richCtrl?.findMatches(_searchCtrl.text) ?? const <int>[];
+    final matches =
+        _richCtrl?.findMatches(_searchCtrl.text) ?? const <(int, int)>[];
     setState(() {
       _matches = matches;
       _matchIdx = matches.isEmpty
@@ -199,8 +200,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   void _gotoMatch(int i) {
     if (_richCtrl == null || _matches.isEmpty) return;
     final idx = i.clamp(0, _matches.length - 1);
-    final start = _matches[idx];
-    final end = start + _searchCtrl.text.length;
+    final (start, end) = _matches[idx];
     setState(() => _matchIdx = idx);
     _richCtrl!.selectRange(start, end);
     WidgetsBinding.instance.addPostFrameCallback((_) {
