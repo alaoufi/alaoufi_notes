@@ -636,12 +636,24 @@ class RichTextToolbar extends StatelessWidget {
         _InlineFormatButton(
             controller: controller, icon: icon, tooltip: tip, attribute: attr);
 
-    // زرّ محاذاة: يطبّق محاذاة السطر الحالي (يمين/وسط/يسار/ضبط).
-    Widget alignBtn(IconData icon, String tip, Attribute attr) => IconButton(
-          icon: Icon(icon, size: 22),
-          tooltip: tip,
-          visualDensity: VisualDensity.compact,
-          onPressed: () => q.formatSelection(attr),
+    // زرّ محاذاة: يطبّق محاذاة السطر الحالي (يمين/وسط/يسار/ضبط)، ويُبرِز حالته
+    // حين تكون هي المحاذاة الفعّالة عند المؤشّر ⇒ تعرف المحاذاة الحاليّة بنظرة.
+    Widget alignBtn(IconData icon, String tip, Attribute attr, bool active) =>
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          margin: const EdgeInsets.symmetric(horizontal: 1),
+          decoration: BoxDecoration(
+            color: active ? scheme.primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: IconButton(
+            icon: Icon(icon, size: 22),
+            tooltip: tip,
+            visualDensity: VisualDensity.compact,
+            isSelected: active,
+            color: active ? scheme.onPrimary : null,
+            onPressed: () => q.formatSelection(attr),
+          ),
         );
 
     // يبني زرّ الأداة [id]؛ تُرتَّب الأزرار حسب ترتيب المستخدم (settings.toolOrder)
@@ -673,45 +685,105 @@ class RichTextToolbar extends StatelessWidget {
         case 'font':
           // قائمة خطوط مجمّعة حسب العائلة (نسخ/كوفي/…) مطابِقة للإعدادات، مع
           // رؤوس غير قابلة للاختيار، وكل خط معروض باسمه العربيّ وبخطّه نفسه.
-          return PopupMenuButton<String>(
-            tooltip: 'الخط',
-            icon: const Icon(Icons.font_download_outlined, size: 22),
-            onSelected: (family) {
-              if (family == '__clear') {
-                q.formatSelection(Attribute.clone(Attribute.font, null));
-              } else {
-                q.formatSelection(
-                    Attribute.fromKeyValue(Attribute.font.key, family));
-              }
-            },
-            itemBuilder: (_) => [
-              for (final g in SettingsProvider.fontGroups) ...[
-                PopupMenuItem<String>(
-                  enabled: false,
-                  height: 28,
-                  child: Text('— ${g.$1} —',
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: Theme.of(context).hintColor)),
+          // الزرّ نفسه يعرض **اسم الخط الحاليّ** (عند المؤشّر/التحديد) بخطّه، كي
+          // تعرف حالة الخط بنظرة.
+          return ValueListenableBuilder<Map<String, Attribute>>(
+            valueListenable: controller.selectionStyle,
+            builder: (context, styles, _) {
+              final cur = styles[Attribute.font.key]?.value?.toString() ??
+                  settings.noteFontFamily;
+              return PopupMenuButton<String>(
+                tooltip: 'الخط: ${SettingsProvider.fontLabel(cur)}',
+                onSelected: (family) {
+                  if (family == '__clear') {
+                    q.formatSelection(Attribute.clone(Attribute.font, null));
+                  } else {
+                    q.formatSelection(
+                        Attribute.fromKeyValue(Attribute.font.key, family));
+                  }
+                },
+                child: _toolPill(
+                  context,
+                  icon: Icons.font_download_outlined,
+                  label: SettingsProvider.fontLabel(cur),
+                  labelFont: cur,
+                  maxLabelWidth: 92,
                 ),
-                for (final f in g.$2)
-                  PopupMenuItem<String>(
-                    value: f,
-                    child: Text(SettingsProvider.fontLabel(f),
-                        style: TextStyle(fontFamily: f, fontSize: 16)),
-                  ),
-              ],
-              const PopupMenuDivider(),
-              const PopupMenuItem<String>(
-                  value: '__clear', child: Text('مسح الخط')),
-            ],
+                itemBuilder: (_) => [
+                  for (final g in SettingsProvider.fontGroups) ...[
+                    PopupMenuItem<String>(
+                      enabled: false,
+                      height: 28,
+                      child: Text('— ${g.$1} —',
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Theme.of(context).hintColor)),
+                    ),
+                    for (final f in g.$2)
+                      PopupMenuItem<String>(
+                        value: f,
+                        child: Row(children: [
+                          if (f == cur)
+                            Icon(Icons.check,
+                                size: 16,
+                                color: Theme.of(context).colorScheme.primary)
+                          else
+                            const SizedBox(width: 16),
+                          const SizedBox(width: 8),
+                          Text(SettingsProvider.fontLabel(f),
+                              style: TextStyle(fontFamily: f, fontSize: 16)),
+                        ]),
+                      ),
+                  ],
+                  const PopupMenuDivider(),
+                  const PopupMenuItem<String>(
+                      value: '__clear', child: Text('مسح الخط')),
+                ],
+              );
+            },
           );
         case 'size':
-          return QuillToolbarFontSizeButton(
-            controller: q,
-            options:
-                const QuillToolbarFontSizeButtonOptions(items: _fontSizes),
+          // الزرّ يعرض **حجم الخط الحاليّ** (عند المؤشّر/التحديد) رقمًا، ويطبّق
+          // الحجم المختار على التحديد.
+          return ValueListenableBuilder<Map<String, Attribute>>(
+            valueListenable: controller.selectionStyle,
+            builder: (context, styles, _) {
+              final raw = styles[Attribute.size.key]?.value?.toString();
+              final cur = raw ?? '${settings.noteFontSize.round()}';
+              return PopupMenuButton<String>(
+                tooltip: 'حجم الخط: $cur',
+                onSelected: (v) {
+                  if (v == '0') {
+                    q.formatSelection(Attribute.clone(Attribute.size, null));
+                  } else {
+                    q.formatSelection(
+                        Attribute.fromKeyValue(Attribute.size.key, v));
+                  }
+                },
+                child: _toolPill(
+                  context,
+                  icon: Icons.format_size,
+                  label: cur,
+                ),
+                itemBuilder: (_) => [
+                  for (final e in _fontSizes.entries)
+                    PopupMenuItem<String>(
+                      value: e.value,
+                      child: Row(children: [
+                        if (e.value == raw)
+                          Icon(Icons.check,
+                              size: 16,
+                              color: Theme.of(context).colorScheme.primary)
+                        else
+                          const SizedBox(width: 16),
+                        const SizedBox(width: 8),
+                        Text(e.key),
+                      ]),
+                    ),
+                ],
+              );
+            },
           );
         case 'bold':
           return fmtBtn(Icons.format_bold, 'غامق', Attribute.bold);
@@ -738,16 +810,22 @@ class RichTextToolbar extends StatelessWidget {
           return QuillToolbarToggleStyleButton(
               controller: q, attribute: Attribute.blockQuote);
         case 'align':
-          return Row(mainAxisSize: MainAxisSize.min, children: [
-            alignBtn(Icons.format_align_right, 'محاذاة لليمين',
-                Attribute.rightAlignment),
-            alignBtn(
-                Icons.format_align_center, 'توسيط', Attribute.centerAlignment),
-            alignBtn(Icons.format_align_left, 'محاذاة لليسار',
-                Attribute.leftAlignment),
-            alignBtn(
-                Icons.format_align_justify, 'ضبط', Attribute.justifyAlignment),
-          ]);
+          return ValueListenableBuilder<Map<String, Attribute>>(
+            valueListenable: controller.selectionStyle,
+            builder: (context, styles, _) {
+              final a = styles[Attribute.align.key]?.value?.toString();
+              return Row(mainAxisSize: MainAxisSize.min, children: [
+                alignBtn(Icons.format_align_right, 'محاذاة لليمين',
+                    Attribute.rightAlignment, a == 'right'),
+                alignBtn(Icons.format_align_center, 'توسيط',
+                    Attribute.centerAlignment, a == 'center'),
+                alignBtn(Icons.format_align_left, 'محاذاة لليسار',
+                    Attribute.leftAlignment, a == 'left'),
+                alignBtn(Icons.format_align_justify, 'ضبط',
+                    Attribute.justifyAlignment, a == 'justify'),
+              ]);
+            },
+          );
         case 'lineSpacing':
           return PopupMenuButton<double>(
             tooltip: 'تباعد الأسطر (للأسطر المحدّدة)',
@@ -870,6 +948,45 @@ class RichTextToolbar extends StatelessWidget {
     '64': '64',
     'مسح': '0',
   };
+}
+
+/// «حبّة» زرّ في شريط الأدوات تعرض أيقونةً ونصَّ الحالة (اسم الخطّ الحاليّ أو
+/// حجمه) مع سهم قائمة — كي تُظهر حالة التنسيق عند المؤشّر بنظرة.
+Widget _toolPill(
+  BuildContext context, {
+  required IconData icon,
+  required String label,
+  String? labelFont,
+  double maxLabelWidth = 44,
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  return Container(
+    margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 9),
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    decoration: BoxDecoration(
+      color: scheme.surfaceContainerHighest.withOpacity(0.45),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 18, color: scheme.onSurfaceVariant),
+        const SizedBox(width: 5),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxLabelWidth),
+          child: Text(label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontFamily: labelFont,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface)),
+        ),
+        Icon(Icons.arrow_drop_down, size: 18, color: scheme.onSurfaceVariant),
+      ],
+    ),
+  );
 }
 
 /// سلوك تمرير يسمح بالسحب الأفقي للشريط باللمس والماوس واللوحة (تمرير ناعم).
