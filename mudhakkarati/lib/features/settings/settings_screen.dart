@@ -910,6 +910,7 @@ class _UpdateTile extends StatefulWidget {
 class _UpdateTileState extends State<_UpdateTile> {
   bool _checking = false;
   bool _downloading = false;
+  bool _finalizing = false; // اكتمل التنزيل ⇒ جارٍ فتح المثبّت
   double _progress = 0;
   UpdateInfo? _available;
   String? _status;
@@ -948,19 +949,33 @@ class _UpdateTileState extends State<_UpdateTile> {
     if (upd == null) return;
     setState(() {
       _downloading = true;
+      _finalizing = false;
       _progress = 0;
     });
     final err = await UpdateService.instance.downloadAndInstall(
       upd.url,
       onProgress: (p) {
-        if (mounted) setState(() => _progress = p);
+        if (!mounted) return;
+        setState(() {
+          _progress = p;
+          if (p >= 0.999) _finalizing = true;
+        });
       },
     );
     if (!mounted) return;
-    setState(() => _downloading = false);
+    setState(() {
+      _downloading = false;
+      _finalizing = false;
+    });
     if (err != null) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(err)));
+    } else {
+      // نجح: أُطلق مثبّت النظام (نافذة منفصلة). تلميح كي لا يظنّ المستخدم أنّ
+      // شيئًا لم يحدث بعد اكتمال الشريط.
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('اكتمل التنزيل — اتبع خطوات المثبّت لإكمال التثبيت'),
+          duration: Duration(seconds: 4)));
     }
   }
 
@@ -983,10 +998,13 @@ class _UpdateTileState extends State<_UpdateTile> {
           width: 22,
           height: 22,
           child: CircularProgressIndicator(
-              strokeWidth: 2, value: _progress > 0 ? _progress : null),
+              strokeWidth: 2,
+              value: _finalizing ? null : (_progress > 0 ? _progress : null)),
         ),
-        title: Text(s.t('upd_downloading')),
-        subtitle: Text('${(_progress * 100).round()}%'),
+        title: Text(_finalizing ? 'جارٍ فتح المثبّت…' : s.t('upd_downloading')),
+        subtitle: Text(_finalizing
+            ? 'اكتمل التنزيل — ستظهر نافذة تثبيت النظام'
+            : '${(_progress * 100).round()}%'),
       );
     } else if (_available != null) {
       tile = Card(

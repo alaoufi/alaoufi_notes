@@ -120,12 +120,17 @@ class UpdateService {
     final urls = <String>{url, _fallbackApk}.toList();
     File? file;
     var lastErr = 'تعذّر التحميل';
+    // محاولتان لكلّ مصدر: يعالج ركود التنزيل العابر قرب النهاية على شبكات الجوال
+    // (كانت المحاولة الوحيدة تتعلّق عند آخر التحميل بلا نهاية).
+    outer:
     for (final u in urls) {
-      try {
-        file = await _downloadApk(u, onProgress);
-        break;
-      } catch (e) {
-        lastErr = 'تعذّر التحميل من المصدر: $e';
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          file = await _downloadApk(u, onProgress);
+          break outer;
+        } catch (e) {
+          lastErr = 'تعذّر التحميل من المصدر: $e';
+        }
       }
     }
     if (file == null) return lastErr;
@@ -166,6 +171,7 @@ class UpdateService {
       String url, void Function(double progress)? onProgress) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
+    IOSink? sink;
     try {
       final req = await client.getUrl(Uri.parse(url));
       final res = await req.close();
@@ -173,17 +179,31 @@ class UpdateService {
       final total = res.contentLength;
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/AlaoufiNotes_update.apk');
-      final sink = file.openWrite();
+      sink = file.openWrite();
       var received = 0;
-      await for (final chunk in res) {
+      // مهلة ركود: إن توقّف تدفّق البيانات لأكثر من 30 ثانية (شائع قرب نهاية
+      // التنزيل على شبكات الجوال) نرمي خطأً بدل التعليق للأبد، فيُجرَّب المصدر
+      // البديل أو تظهر رسالة واضحة بدل «التوقّف عند آخر التحميل».
+      await for (final chunk in res.timeout(const Duration(seconds: 30))) {
         sink.add(chunk);
         received += chunk.length;
-        if (total > 0 && onProgress != null) onProgress(received / total);
+        if (total > 0 && onProgress != null) {
+          onProgress((received / total).clamp(0.0, 1.0));
+        }
       }
       await sink.flush();
       await sink.close();
+      sink = null;
+      onProgress?.call(1.0);
+      // تحقّق من اكتمال الملفّ كي لا نطلق المثبّت على APK ناقص (يفشل تحليله).
+      if (total > 0 && await file.length() < total) {
+        throw const HttpException('التنزيل غير مكتمل — أعد المحاولة');
+      }
       return file;
     } finally {
+      try {
+        await sink?.close();
+      } catch (_) {}
       client.close(force: true);
     }
   }
